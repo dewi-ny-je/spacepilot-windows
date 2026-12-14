@@ -22,7 +22,7 @@ Use a *Developer PowerShell for VS 2022* (x64). OpenSSL is built once as static
 libraries with the static CRT, exactly as CI does:
 
 ```powershell
-# OpenSSL 3.5.9, from the release tarball, with Strawberry Perl
+# OpenSSL 3.5.10, from the release tarball, with Strawberry Perl
 perl Configure VC-WIN64A no-shared no-tests no-module no-asm --prefix=C:\axial-tls\x64 --openssldir=C:\axial-tls\x64\ssl
 nmake build_libs
 nmake install_dev
@@ -84,7 +84,7 @@ full Test event log.
 ```powershell
 cmake --preset x86-adapters
 cmake --build --preset x86-adapters
-iscc /DAppVersion=0.2.4 /DSourceRoot=$PWD installer\Axial.iss
+iscc /DAppVersion=0.2.5 /DSourceRoot=$PWD installer\Axial.iss
 ```
 
 The installer is written to `out/installer`. It installs the app and service to

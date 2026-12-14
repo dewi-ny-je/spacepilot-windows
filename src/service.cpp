@@ -226,6 +226,118 @@ void submitKeyWork(const KeyWork& work){
 }
 void releaseKeys(uint32_t device=0){KeyWork work;work.release=true;work.device=device;submitKeyWork(work);}
 
+// 2D outputs: wheel scroll, smooth scroll, zoom and keys for applications
+// that do not use a compatibility framework (consi/axial 0.2.5). route()
+// feeds each motion report's Outputs2D here; the state below lives on the
+// loop thread and the input it produces is sent on the key worker, so held
+// modifiers share its press counts with button shortcuts.
+//
+// The macOS service posts trackpad pan and pinch gestures. Windows cannot
+// inject precision touchpad gestures, so they become what Windows itself
+// delivers to most applications for them: pan is high-resolution (sub-notch)
+// wheel input and pinch is Ctrl+wheel. Keyboard zoom presses Ctrl, not Cmd.
+//
+// Rates are per second and integrated over the measured report interval, so
+// speed does not depend on the device's report rate; fractional remainders
+// carry over between reports, so slow deflections still move. Values are
+// post-gain axis units; the macOS defaults are kept where they translate.
+constexpr double nominalReportSeconds=.008;          // interval assumed after a pause
+constexpr uint64_t maxReportGapNs=50'000'000;        // a longer gap is a pause, not motion
+constexpr double fullDeflection=350;                 // typical full-scale axis reading at gain 1
+constexpr double wheelLinesPerSecond=.05/nominalReportSeconds;  // per axis unit
+constexpr double linesPerNotch=3;                    // Windows' default wheel scroll lines
+constexpr double panPixelsPerSecond=.25/nominalReportSeconds;   // per axis unit
+constexpr double wheelUnitsPerPixel=WHEEL_DELTA/(linesPerNotch*20); // about 20 pixels per line
+constexpr double zoomNotchesPerSecond=4/fullDeflection; // Ctrl+wheel notches per second per axis unit
+constexpr double keyZoomStepsPerSecond=8/fullDeflection; // Ctrl+= / Ctrl+- presses per second per axis unit
+constexpr float keyThreshold=16;                     // deflection that holds an arrow / starts key zoom
+struct Remainder {
+    double value=0;
+    // Adds rate*seconds and returns the whole units ready to emit.
+    int32_t take(double amount){value+=amount;double whole=std::trunc(value);value-=whole;return int32_t(whole);}
+};
+uint32_t output2DDevice=0;   // device whose motion currently drives 2D output
+uint64_t last2DNs=0;
+Remainder wheelX,wheelY,panX,panY,zoomWheel,keyZoomSteps;
+bool keyZoomEngaged=false;
+uint8_t arrowsHeld=0;        // bits: 0=Left 1=Right 2=Down 3=Up
+// Key worker only.
+void sendWheel(int32_t vertical,int32_t horizontal,bool control){
+    std::vector<INPUT> inputs;
+    auto wheel=[&](int32_t delta,DWORD flag){if(!delta)return;INPUT in{};in.type=INPUT_MOUSE;in.mi.dwFlags=flag;in.mi.mouseData=DWORD(delta);inputs.push_back(in);};
+    bool press=control&&!injected[VK_CONTROL]++;
+    if(press)inputs.push_back(keyInput(VK_CONTROL,true));
+    wheel(vertical,MOUSEEVENTF_WHEEL);wheel(horizontal,MOUSEEVENTF_HWHEEL);
+    if(control&&!--injected[VK_CONTROL])inputs.push_back(keyInput(VK_CONTROL,false));
+    if(!inputs.empty())SendInput(UINT(inputs.size()),inputs.data(),sizeof(INPUT));
+}
+// The keys that type + and - in the foreground window's keyboard layout, like
+// the macOS layout lookup: an unshifted +, else =, else Shift and +; an
+// unshifted -, else Shift and -. Virtual keys are positions, so the US
+// VK_OEM_PLUS is "=" there but another character on other layouts.
+void pressZoomKey(bool in){
+    HKL layout=GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(),nullptr));
+    auto scan=[&](wchar_t c)->SHORT{return VkKeyScanExW(c,layout);};
+    auto plain=[](SHORT k){return k!=-1&&!(k&0xff00);};
+    SHORT key=-1;
+    if(in){key=scan(L'+');if(!plain(key)){SHORT equal=scan(L'=');if(plain(equal))key=equal;}}
+    else key=scan(L'-');
+    if(key==-1||(key&0xff00&~0x100))key=SHORT(in?VK_OEM_PLUS:VK_OEM_MINUS); // only Shift is acceptable
+    uint64_t modifiers=controlKey|(key&0x100?shiftKey:0);
+    postKey(key&0xff,true,modifiers);postKey(key&0xff,false,modifiers);
+}
+void setArrows(uint8_t want){
+    uint8_t pressed=want&~arrowsHeld,released=arrowsHeld&~want;
+    if(!pressed&&!released)return;
+    arrowsHeld=want;
+    keyWorker->post([pressed,released]{
+        static constexpr int codes[4]{VK_LEFT,VK_RIGHT,VK_DOWN,VK_UP};
+        for(int i=0;i<4;++i)if(released&(1u<<i))postKey(codes[i],false,0);
+        for(int i=0;i<4;++i)if(pressed&(1u<<i))postKey(codes[i],true,0);
+    });
+}
+// Ends every 2D output: held arrows are released and remainders dropped.
+// Called on profile and focus changes, device removal, framework clients
+// taking over and mock mode, so nothing is left stuck.
+void stop2D(){
+    setArrows(0);
+    wheelX=wheelY=panX=panY=zoomWheel=keyZoomSteps={};keyZoomEngaged=false;
+    last2DNs=0;output2DDevice=0;
+}
+void post2D(uint32_t device,const Outputs2D& v){
+    namespace D=Destination;
+    auto at=[&](int d){return v[size_t(d-D::first2D)];};
+    uint64_t t=now();
+    double seconds=output2DDevice==device&&last2DNs&&t>last2DNs&&t-last2DNs<=maxReportGapNs?double(t-last2DNs)*1e-9:nominalReportSeconds;
+    output2DDevice=device;last2DNs=t;
+    // Line scrolling in whole notches' worth of lines; smooth scrolling in
+    // sub-notch wheel units. Pushing right scrolls right, pushing up scrolls up.
+    auto lines=[&](Remainder& r,float x){if(x==0){r={};return 0;}return r.take(x*wheelLinesPerSecond*seconds);};
+    auto pixels=[&](Remainder& r,float x){if(x==0){r={};return 0;}return r.take(x*panPixelsPerSecond*wheelUnitsPerPixel*seconds);};
+    int32_t ly=lines(wheelY,at(D::scrollY)),lx=lines(wheelX,at(D::scrollX));
+    int32_t vertical=int32_t(std::lround(ly*WHEEL_DELTA/linesPerNotch))+pixels(panY,at(D::panY));
+    int32_t horizontal=int32_t(std::lround(lx*WHEEL_DELTA/linesPerNotch))+pixels(panX,at(D::panX));
+    float zoom=at(D::zoom);
+    int32_t zoomDelta=zoom==0?(zoomWheel={},0):zoomWheel.take(zoom*zoomNotchesPerSecond*WHEEL_DELTA*seconds);
+    if(vertical||horizontal||zoomDelta)keyWorker->post([vertical,horizontal,zoomDelta]{
+        if(vertical||horizontal)sendWheel(vertical,horizontal,false);
+        if(zoomDelta)sendWheel(zoomDelta,0,true);
+    });
+    float ax=at(D::arrowsX),ay=at(D::arrowsY);uint8_t want=0;
+    if(ax>keyThreshold)want|=0x02;else if(ax<-keyThreshold)want|=0x01;
+    if(ay>keyThreshold)want|=0x08;else if(ay<-keyThreshold)want|=0x04;
+    setArrows(want);
+    // Keyboard zoom: the first press is immediate when the axis crosses
+    // keyThreshold, later ones at a rate set by the deflection.
+    float kz=at(D::keyZoom);
+    if(std::abs(kz)<=keyThreshold){keyZoomSteps={};keyZoomEngaged=false;}
+    else{
+        if(!keyZoomEngaged){keyZoomEngaged=true;keyZoomSteps.value=1;}
+        if(int32_t n=keyZoomSteps.take(std::abs(kz)*keyZoomStepsPerSecond*seconds);n>0)
+            keyWorker->post([n,in=kz>0]{for(int32_t i=0;i<n;++i)pressZoomKey(in);});
+    }
+}
+
 void closePeer(Peer& p) {
     if(p.fd==INVALID_SOCKET)return;
     loop.remove(p.event);WSACloseEvent(p.event);closesocket(p.fd);
@@ -295,13 +407,26 @@ void route(const Event& input) {
             default:sendCommand(raw,viewCommand(View(int(selected->actions[i])-int(Action::front)+int(View::front))));break;
         }
     }
-    Event e=filter(raw,selected->motion);
+    Outputs2D out2d{};
+    Event e=filter(raw,selected->motion,&out2d);
     e.buttons&=~suppressed;
     if(webServer)webServer->receive(e);
     for(auto& p:peers)if(p.fd!=INVALID_SOCKET&&p.registered&&!p.injecting){
         if(p.observe)enqueue(p,raw);
         else if(mockMode||p.foreground||raw.kind==Kind::added||raw.kind==Kind::removed||raw.kind==Kind::reset)enqueue(p,e);
     }
+    // 2D output follows the device driving it. Other devices' reports do not
+    // interrupt it; removal, focus resets and loss of eligibility end it.
+    if(raw.kind==Kind::motion){
+        bool wants2D=std::any_of(selected->motion.axisMap.begin(),selected->motion.axisMap.end(),[](int d){return d>=Destination::first2D;});
+        auto frameworkClient=[]{ // a framework client owns the input when it is in front
+            for(auto& p:peers)if(p.fd!=INVALID_SOCKET&&p.registered&&p.foreground)return true;
+            return false;
+        };
+        if(wants2D&&!mockMode&&!frameworkClient())post2D(raw.device,out2d);
+        else if(output2DDevice==raw.device)stop2D();
+    }
+    else if((raw.kind==Kind::removed&&output2DDevice==raw.device)||raw.kind==Kind::reset)stop2D();
     if(raw.kind==Kind::buttons&&!mockMode){
         KeyWork work;work.device=raw.device;work.buttons=e.buttons;work.keys=selected->keys;work.modifiers=selected->modifiers;submitKeyWork(work);
     }
@@ -310,6 +435,7 @@ void route(const Event& input) {
 void resetFocus(){for(auto& h:hidDevices)if(h.active())h.suppressedButtons=h.decoder.state.buttons;Event e;e.kind=Kind::reset;e.received=now();route(e);}
 void selectProfile() {
     activeProfile=Profile{};
+    stop2D(); // the new profile may route differently: release held keys
     if(!configuration)return;
     auto it=configuration->profiles.find(foregroundApp);
     if(it==configuration->profiles.end())it=configuration->profiles.find("*");
@@ -390,7 +516,7 @@ void completed(HID& h) {
     }
     uint64_t begin=now();Event e;
     std::span<const uint8_t> report(h.buffer.data(),reportLength(h,length));
-    if(h.decoder.decode(report,begin,e)){e.decoded=now();route(e);}else ++rejected;
+    if(h.decoder.decode(report,begin,e)){e.decoded=now();route(e);}else if(!batteryReport(report))++rejected;
     if(h.active())readNext(h);
 }
 void readNext(HID& h) {
@@ -584,6 +710,17 @@ std::unique_ptr<Configuration> parseConfig(const json::value& value) {
                 if(!number(&x))return nullptr;double n=x.to_number<double>();
                 if(std::string(field)=="gain"){if(n<0||n>20)return nullptr;p.motion.gain[i]=float(n);}
                 else{if(n<0||n>1000)return nullptr;p.motion.deadzone[i]=float(n);}
+            }
+        }
+        if(auto a=v.if_contains("axisMap")){
+            if(!a->is_array()||a->as_array().size()!=6)return nullptr;
+            std::array<bool,Destination::last+1> seen{};
+            for(int i=0;i<6;++i){const auto& x=a->as_array()[i];
+                if(!number(&x))return nullptr;double n=x.to_number<double>();
+                if(n<Destination::none||n>Destination::last||std::floor(n)!=n)return nullptr;
+                int d=int(n); // destination of physical axis i; any number may be none
+                if(d>=0){if(seen[size_t(d)])return nullptr;seen[size_t(d)]=true;}
+                p.motion.axisMap[i]=d;
             }
         }
         for(const char* field:{"dominant","translation","rotation","orbit","led"})if(auto x=v.if_contains(field);x&&!x->is_bool())return nullptr;
@@ -846,7 +983,7 @@ int main(int argc,char** argv) {
     std::thread(shellThread).detach();
     SetConsoleCtrlHandler(consoleControl,TRUE);
     loop.post(scanDevices);
-    fprintf(stderr,"Axial %s listening at %s\n",mockMode?"mock service":"USB service",path.c_str());
+    fprintf(stderr,"Axial %s listening at %s\n",mockMode?"mock service":"HID service",path.c_str());
     loop.run();
     stopping=true;
     // Orderly shutdown: release held input, switch LEDs off and remove sockets.

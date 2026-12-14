@@ -19,6 +19,11 @@ public sealed class Profile : IJsonOnDeserialized, IEquatable<Profile> {
     public double[] Gain { get; set; } = [1, 1, 1, 1, 1, 1];
     public double[] Deadzone { get; set; } = [0, 0, 0, 0, 0, 0];
     public bool[] Invert { get; set; } = new bool[6];
+    // AxisMap[i] = destination driven by physical axis i (sn::Destination in
+    // core.hpp): 0-5 the 3D axes, 6-13 2D outputs, -1 none. No two axes share
+    // a destination; any number may be none.
+    public int[] AxisMap { get; set; } = [0, 1, 2, 3, 4, 5];
+    public const int NoDestination = -1, LastDestination = 13;
     public bool Dominant { get; set; }
     public bool Translation { get; set; } = true;
     public bool Rotation { get; set; } = true;
@@ -28,17 +33,38 @@ public sealed class Profile : IJsonOnDeserialized, IEquatable<Profile> {
 
     public void OnDeserialized() {
         if (Buttons.Length < ButtonSlots) Buttons = Buttons.Concat(Enumerable.Repeat(new ButtonAction(), ButtonSlots - Buttons.Length)).ToArray();
-        if (Gain.Length != 6 || Deadzone.Length != 6 || Invert.Length != 6 || Buttons.Length != ButtonSlots)
+        if (Gain.Length != 6 || Deadzone.Length != 6 || Invert.Length != 6 || AxisMap.Length != 6 || Buttons.Length != ButtonSlots)
             throw new JsonException("Invalid profile dimensions");
+        var seen = new HashSet<int>();
+        foreach (int value in AxisMap)
+            if (value < NoDestination || value > LastDestination || (value >= 0 && !seen.Add(value))) throw new JsonException("Invalid axis map");
     }
     public Profile Clone() => new() {
         Gain = (double[])Gain.Clone(), Deadzone = (double[])Deadzone.Clone(), Invert = (bool[])Invert.Clone(),
-        Dominant = Dominant, Translation = Translation, Rotation = Rotation, Orbit = Orbit, Led = Led,
+        AxisMap = (int[])AxisMap.Clone(), Dominant = Dominant, Translation = Translation, Rotation = Rotation, Orbit = Orbit, Led = Led,
         Buttons = (ButtonAction[])Buttons.Clone()
     };
     public bool Equals(Profile? other) => other is not null && Gain.SequenceEqual(other.Gain) && Deadzone.SequenceEqual(other.Deadzone)
-        && Invert.SequenceEqual(other.Invert) && Dominant == other.Dominant && Translation == other.Translation
+        && Invert.SequenceEqual(other.Invert) && AxisMap.SequenceEqual(other.AxisMap) && Dominant == other.Dominant && Translation == other.Translation
         && Rotation == other.Rotation && Orbit == other.Orbit && Led == other.Led && Buttons.SequenceEqual(other.Buttons);
+    // Choosing a destination another axis already drives swaps the two; None
+    // is never held exclusively, so choosing it swaps nothing.
+    public void SetAxisDestination(int axis, int destination) {
+        int other = destination >= 0 ? Array.IndexOf(AxisMap, destination) : -1;
+        if (other >= 0 && other != axis) AxisMap[other] = AxisMap[axis];
+        AxisMap[axis] = destination;
+    }
+    // Every destination the service accepts, in menu order. Windows cannot
+    // inject touchpad gestures, so the service sends pan as smooth
+    // (sub-notch) wheel input and pinch zoom as Ctrl+wheel.
+    public static readonly IReadOnlyList<(int Id, string Title)> AxisDestinations = [
+        (0, "Left / right"), (1, "Near / far"), (2, "Up / down"), (3, "Tilt"), (4, "Roll"), (5, "Spin"),
+        (7, "Scroll wheel (vertical)"), (6, "Scroll wheel (horizontal)"),
+        (12, "Smooth scroll (vertical)"), (11, "Smooth scroll (horizontal)"),
+        (8, "Zoom (Ctrl+wheel)"), (13, "Zoom (Ctrl+ / Ctrl\u2212)"),
+        (9, "Arrows (Left/Right)"), (10, "Arrows (Up/Down)"),
+        (NoDestination, "None"),
+    ];
     public override bool Equals(object? obj) => Equals(obj as Profile);
     public override int GetHashCode() => HashCode.Combine(Dominant, Translation, Rotation, Orbit, Led, Gain[0]);
 }

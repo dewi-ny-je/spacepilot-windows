@@ -47,7 +47,7 @@ public sealed record ButtonEntry {
     public ButtonEntry(ulong id, DateTimeOffset time, uint device, int button, bool pressed, bool reset, uint identity) {
         Id = id; Time = time; Device = device; Button = button; Pressed = pressed; Reset = reset;
         var layout = DeviceCatalog.Layouts.GetValueOrDefault(identity);
-        DeviceName = layout?.Name ?? (identity == 0 ? "Unknown controller" : $"USB controller {identity >> 16:x4}:{identity & 0xffff:x4}");
+        DeviceName = layout?.Name ?? (identity == 0 ? "Unknown controller" : $"Controller {identity >> 16:x4}:{identity & 0xffff:x4}");
         ButtonName = layout?.ButtonName(button - 1) ?? $"Unknown button ({button})";
     }
     public string State => Pressed ? "Pressed" : Reset ? "Released · reset" : "Released";

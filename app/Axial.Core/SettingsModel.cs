@@ -332,7 +332,7 @@ public sealed class SettingsModel : INotifyPropertyChanged {
         appNames[id] = name;
         if (parts.Length == 2) {
             var device = Status?.Devices.FirstOrDefault(d => $"{d.Vendor:x4}:{d.Product:x4}" == parts[1]);
-            name += " — " + (device?.DisplayName ?? "USB controller");
+            name += " — " + (device?.DisplayName ?? "Controller");
         }
         return name;
     }

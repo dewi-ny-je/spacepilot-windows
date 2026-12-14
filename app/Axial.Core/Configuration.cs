@@ -32,6 +32,9 @@ public sealed class Profile : IJsonOnDeserialized, IEquatable<Profile> {
     public ButtonAction[] Buttons { get; set; } = Enumerable.Repeat(new ButtonAction(), ButtonSlots).ToArray();
 
     public void OnDeserialized() {
+        // A JSON null replaces the default array; reject it like a wrong length.
+        if (Gain == null || Deadzone == null || Invert == null || AxisMap == null || Buttons == null)
+            throw new JsonException("Invalid profile dimensions");
         if (Buttons.Length < ButtonSlots) Buttons = Buttons.Concat(Enumerable.Repeat(new ButtonAction(), ButtonSlots - Buttons.Length)).ToArray();
         if (Gain.Length != 6 || Deadzone.Length != 6 || Invert.Length != 6 || AxisMap.Length != 6 || Buttons.Length != ButtonSlots)
             throw new JsonException("Invalid profile dimensions");

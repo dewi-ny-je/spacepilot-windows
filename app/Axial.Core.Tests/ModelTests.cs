@@ -53,7 +53,7 @@ public class ModelTests {
         static Profile? Decode(string map) => Json.TryDecode<Profile>("{\"axisMap\":" + map + "}");
         Assert.Equal([0, 1, 2, 3, 4, 5], new Profile().AxisMap);
         Assert.Equal([1, 2, 0, 3, 4, 5], Decode("[1,2,0,3,4,5]")!.AxisMap);
-        foreach (var invalid in new[] { "[0,0,1,2,3,4]", "[0,1,2,3,4,14]", "[0,1,2,3,4,-2]", "[0,1,2]", "[-1,-1,13,7,7,0]" })
+        foreach (var invalid in new[] { "[0,0,1,2,3,4]", "[0,1,2,3,4,14]", "[0,1,2,3,4,-2]", "[0,1,2]", "[-1,-1,13,7,7,0]", "null" })
             Assert.Null(Decode(invalid));
         Assert.Equal([-1, -1, 13, 7, 8, 0], Decode("[-1,-1,13,7,8,0]")!.AxisMap);
         // Choosing a destination another axis drives swaps; None swaps nothing.

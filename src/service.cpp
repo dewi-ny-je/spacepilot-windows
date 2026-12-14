@@ -240,13 +240,15 @@ void releaseKeys(uint32_t device=0){KeyWork work;work.release=true;work.device=d
 // Rates are per second and integrated over the measured report interval, so
 // speed does not depend on the device's report rate; fractional remainders
 // carry over between reports, so slow deflections still move. Values are
-// post-gain axis units; the macOS defaults are kept where they translate.
+// post-gain axis units. Speeds are scaled to a full deflection (about 350 at
+// gain 1): the macOS per-report tuning would scroll thousands of lines per
+// second through Windows' wheel, so these differ from upstream.
 constexpr double nominalReportSeconds=.008;          // interval assumed after a pause
 constexpr uint64_t maxReportGapNs=50'000'000;        // a longer gap is a pause, not motion
 constexpr double fullDeflection=350;                 // typical full-scale axis reading at gain 1
-constexpr double wheelLinesPerSecond=.05/nominalReportSeconds;  // per axis unit
+constexpr double wheelLinesPerSecond=30/fullDeflection;   // per axis unit: 10 notches/s at full deflection
 constexpr double linesPerNotch=3;                    // Windows' default wheel scroll lines
-constexpr double panPixelsPerSecond=.25/nominalReportSeconds;   // per axis unit
+constexpr double panPixelsPerSecond=1500/fullDeflection;  // per axis unit
 constexpr double wheelUnitsPerPixel=WHEEL_DELTA/(linesPerNotch*20); // about 20 pixels per line
 constexpr double zoomNotchesPerSecond=4/fullDeflection; // Ctrl+wheel notches per second per axis unit
 constexpr double keyZoomStepsPerSecond=8/fullDeflection; // Ctrl+= / Ctrl+- presses per second per axis unit
@@ -261,6 +263,10 @@ uint64_t last2DNs=0;
 Remainder wheelX,wheelY,panX,panY,zoomWheel,keyZoomSteps;
 bool keyZoomEngaged=false;
 uint8_t arrowsHeld=0;        // bits: 0=Left 1=Right 2=Down 3=Up
+// Bumped by stop2D: wheel and zoom input still queued on the key worker from
+// before a focus, profile or device change is dropped, not sent to the new
+// foreground application.
+std::atomic<uint64_t> output2DGeneration{0};
 // Key worker only.
 void sendWheel(int32_t vertical,int32_t horizontal,bool control){
     std::vector<INPUT> inputs;
@@ -300,6 +306,7 @@ void setArrows(uint8_t want){
 // Called on profile and focus changes, device removal, framework clients
 // taking over and mock mode, so nothing is left stuck.
 void stop2D(){
+    ++output2DGeneration;
     setArrows(0);
     wheelX=wheelY=panX=panY=zoomWheel=keyZoomSteps={};keyZoomEngaged=false;
     last2DNs=0;output2DDevice=0;
@@ -308,6 +315,9 @@ void post2D(uint32_t device,const Outputs2D& v){
     namespace D=Destination;
     auto at=[&](int d){return v[size_t(d-D::first2D)];};
     uint64_t t=now();
+    // One device drives 2D output at a time; another takes over only once the
+    // current one has paused.
+    if(output2DDevice&&output2DDevice!=device&&last2DNs&&t-last2DNs<=maxReportGapNs)return;
     double seconds=output2DDevice==device&&last2DNs&&t>last2DNs&&t-last2DNs<=maxReportGapNs?double(t-last2DNs)*1e-9:nominalReportSeconds;
     output2DDevice=device;last2DNs=t;
     // Line scrolling in whole notches' worth of lines; smooth scrolling in
@@ -319,7 +329,9 @@ void post2D(uint32_t device,const Outputs2D& v){
     int32_t horizontal=int32_t(std::lround(lx*WHEEL_DELTA/linesPerNotch))+pixels(panX,at(D::panX));
     float zoom=at(D::zoom);
     int32_t zoomDelta=zoom==0?(zoomWheel={},0):zoomWheel.take(zoom*zoomNotchesPerSecond*WHEEL_DELTA*seconds);
-    if(vertical||horizontal||zoomDelta)keyWorker->post([vertical,horizontal,zoomDelta]{
+    uint64_t generation=output2DGeneration.load();
+    if(vertical||horizontal||zoomDelta)keyWorker->post([vertical,horizontal,zoomDelta,generation]{
+        if(generation!=output2DGeneration.load())return;
         if(vertical||horizontal)sendWheel(vertical,horizontal,false);
         if(zoomDelta)sendWheel(zoomDelta,0,true);
     });
@@ -334,7 +346,7 @@ void post2D(uint32_t device,const Outputs2D& v){
     else{
         if(!keyZoomEngaged){keyZoomEngaged=true;keyZoomSteps.value=1;}
         if(int32_t n=keyZoomSteps.take(std::abs(kz)*keyZoomStepsPerSecond*seconds);n>0)
-            keyWorker->post([n,in=kz>0]{for(int32_t i=0;i<n;++i)pressZoomKey(in);});
+            keyWorker->post([n,in=kz>0,generation]{for(int32_t i=0;i<n&&generation==output2DGeneration.load();++i)pressZoomKey(in);});
     }
 }
 
@@ -420,7 +432,7 @@ void route(const Event& input) {
     if(raw.kind==Kind::motion){
         bool wants2D=std::any_of(selected->motion.axisMap.begin(),selected->motion.axisMap.end(),[](int d){return d>=Destination::first2D;});
         auto frameworkClient=[]{ // a framework client owns the input when it is in front
-            for(auto& p:peers)if(p.fd!=INVALID_SOCKET&&p.registered&&p.foreground)return true;
+            for(auto& p:peers)if(p.fd!=INVALID_SOCKET&&p.registered&&!p.observe&&!p.injecting&&p.foreground)return true;
             return false;
         };
         if(wants2D&&!mockMode&&!frameworkClient())post2D(raw.device,out2d);
@@ -505,6 +517,7 @@ size_t reportLength(const HID& h,size_t length) {
         case 2:return std::min(length,size_t(7));
         case 3:return std::min(length,size_t(5));
         case 0x1c:case 0x1d:return std::min(length,size_t(13));
+        case 0x17:return std::min(length,size_t(3)); // battery level; padded by Windows
         default:return length;
     }
 }

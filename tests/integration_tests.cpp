@@ -161,9 +161,12 @@ int main(int argc,char** argv){try {
     e.kind=sn::Kind::motion;e.axes={350,0,0,0,0,0};e.received=sn::now();CHECK(sn::writeAll(inject,&e,sizeof(e)));
     CHECK(waitFor([&]{auto m=last(client,SI_MOTION_EVENT);return m&&m->u.spwData.mData[SI_TX]==700;}));
     CHECK(sn::request(R"({"op":"setConfig","config":{"version":1,"profiles":{"*":{"gain":[-1,1,1,1,1,1]}}}})").find("error")!=std::string::npos);
-    for(const char* invalid:{R"({"buttons":[{"keyCode":{}}]})",R"({"buttons":[{"keyCode":1.5}]})",R"({"buttons":[{"keyCode":255}]})",R"({"buttons":[{"modifiers":-1}]})",R"({"buttons":[{"command":42}]})",R"({"dominant":1})"}){
+    for(const char* invalid:{R"({"buttons":[{"keyCode":{}}]})",R"({"buttons":[{"keyCode":1.5}]})",R"({"buttons":[{"keyCode":255}]})",R"({"buttons":[{"modifiers":-1}]})",R"({"buttons":[{"command":42}]})",R"({"dominant":1})",
+        R"({"axisMap":[0,0,1,2,3,4]})",R"({"axisMap":[0,1,2,3,4,14]})",R"({"axisMap":[0,1,2,3,4,-2]})",R"({"axisMap":[0,1,2]})",R"({"axisMap":[0,1,2,3,4,4.5]})",R"({"axisMap":[-1,-1,7,7,0,1]})"}){
         CHECK(sn::request(std::string("{\"op\":\"setConfig\",\"config\":{\"version\":1,\"profiles\":{\"*\":")+invalid+"}}}").find("error")!=std::string::npos);
     }
+    // Any number of axes may be unassigned; 2D destinations are accepted.
+    CHECK(sn::request(R"({"op":"setConfig","config":{"version":1,"profiles":{"*":{"axisMap":[-1,-1,13,8,0,1]}}}})").find("\"ok\":true")!=std::string::npos);
     // Views, held keys and the settings window are driver actions too.
     CHECK(sn::request(R"({"op":"setConfig","config":{"version":1,"profiles":{"*":{"buttons":[{"action":"top"},{"action":"iso2"},{"action":"escape"},{"action":"control"},{"action":"settings"}]}}}})").find("\"ok\":true")!=std::string::npos);
     for(const char* invalid:{R"([{"action":"escape","keyCode":27}])",R"([{"action":"command","command":"x"}])",R"([{"action":"view"}])"}){

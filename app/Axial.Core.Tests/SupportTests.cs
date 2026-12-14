@@ -83,6 +83,11 @@ public class SupportTests {
         Assert.Equal([0, 0, 0, 100, 0, 0], axes);
         profile.Dominant = false; profile.Rotation = false; axes = [15, -30, 40, 100, 20, -5]; MotionFilter.Apply(axes, profile);
         Assert.Equal([5, -60, -40, 0, 0, 0], axes);
+        // Remapped axes drive their destination; the dominant gate picks among routed outputs.
+        profile = new Profile(); profile.AxisMap = [1, 2, 0, 3, Profile.NoDestination, 7]; axes = [100, 200, 300, 4, 5, 6]; MotionFilter.Apply(axes, profile);
+        Assert.Equal([300, 100, 200, 4, 0, 0], axes);
+        profile.Dominant = true; axes = [100, 200, 300, 4, 5, 6]; MotionFilter.Apply(axes, profile);
+        Assert.Equal([300, 0, 0, 0, 0, 0], axes);
     }
 
     [Fact]

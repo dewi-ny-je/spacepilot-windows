@@ -32,6 +32,12 @@ After installation:
    For other devices the current position becomes the rest position until you
    clear it or reconnect the device.
    Applications that call `SiRezero` trigger the same calibration.
+5. **Motion → Axis remapping** chooses what each cap axis drives: any of the
+   six 3D axes, nothing, or a 2D output for applications that do not use a
+   3Dconnexion API: the scroll wheel, smooth (high-resolution) scrolling,
+   zoom as Ctrl+wheel or Ctrl+plus/minus, and held arrow keys. 2D output is
+   sent with `SendInput`, pauses while a 3Dconnexion client is in front, and
+   like shortcuts does not reach elevated applications.
 
 Uninstalling from **Settings → Apps** removes the program, the compatibility
 DLLs, the login item and Axial's web certificate. Saved profiles in
@@ -83,7 +89,9 @@ the Linux/Wine cross build and the layout of the repository.
 ## Supported devices
 
 Axial recognizes these USB device identities, including the SpaceMouse Wireless
-through its Universal Receiver. Bluetooth connections are untested on Windows. Counts
+through its Universal Receiver, and the SpaceMouse Wireless BT over USB or
+Bluetooth (captured on macOS; untested on Windows). Other models' Bluetooth
+connections are untested on Windows. Counts
 refer to physical HID controls exposed in Buttons.
 
 | Device | USB vendor:product | Buttons |
@@ -102,6 +110,7 @@ refer to physical HID controls exposed in Buttons.
 | SpaceMouse Compact | `256f:c635` | 2 |
 | SpaceMouse Module | `256f:c636` | 2 inputs |
 | SpaceMouse Pro Wireless BT (USB) | `256f:c638` | 15 |
+| SpaceMouse Wireless BT (USB or Bluetooth) | `256f:c63a` | 2 |
 | SpaceMouse Wireless (Universal Receiver) | `256f:c652` | 2 |
 
 ¹ SpacePilot Pro shares physical keys between primary and alternate codes; LCD

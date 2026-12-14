@@ -116,11 +116,16 @@ public readonly record struct Vector2D(double X, double Y) {
 // Applies a profile's motion settings to preview input, as the service does.
 public static class MotionFilter {
     public static void Apply(double[] values, Profile profile) {
+        Span<double> adjusted = stackalloc double[6];
         for (int i = 0; i < 6; i++) {
             double gain = (i < 3 && !profile.Translation) || (i >= 3 && !profile.Rotation) ? 0 : profile.Gain[i] * (profile.Invert[i] ? -1 : 1);
             double x = values[i];
-            values[i] = Math.Sign(x) * Math.Max(0, Math.Abs(x) - profile.Deadzone[i]) * gain;
+            adjusted[i] = Math.Sign(x) * Math.Max(0, Math.Abs(x) - profile.Deadzone[i]) * gain;
         }
+        // Each physical axis drives the 3D output its AxisMap names; 2D
+        // outputs and unassigned axes leave the preview alone.
+        Array.Clear(values, 0, 6);
+        for (int i = 0; i < 6; i++) if (profile.AxisMap[i] is >= 0 and < 6) values[profile.AxisMap[i]] = adjusted[i];
         if (profile.Dominant) {
             int index = 0;
             for (int i = 1; i < 6; i++) if (Math.Abs(values[i]) > Math.Abs(values[index])) index = i;

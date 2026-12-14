@@ -60,11 +60,11 @@
                                 <Ellipse Fill="{StaticResource GreenBrush}"/>
                                 <Path Data="M3.6,7.2 L6,9.5 L10.4,4.6" Stroke="#FF0B2A20" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </Grid>
-                            <TextBlock Text="USB connected" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Connected" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center"/>
                         </StackPanel>
                         <ComboBox x:Name="DeviceBox" Style="{StaticResource SidebarCombo}" AutomationProperties.Name="Device" SelectionChanged="OnDeviceChosen" Visibility="Collapsed"/>
                     </StackPanel>
-                    <TextBlock x:Name="NoDeviceText" Text="Connect a supported USB controller." Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="NoDeviceText" Text="Connect a supported controller." Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap"/>
                 </StackPanel>
             </ScrollViewer>
 

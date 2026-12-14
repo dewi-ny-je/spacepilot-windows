@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -11,6 +12,7 @@ public partial class MotionView : UserControl {
     static readonly Choice[] Navigation = [new("orbit", "Orbit around target"), new("camera", "Move camera")];
     SettingsModel? model;
     readonly AxisCard[] cards = new AxisCard[6];
+    readonly ComboBox[] remaps = new ComboBox[6];
     bool updating;
 
     public MotionView() {
@@ -24,6 +26,17 @@ public partial class MotionView : UserControl {
             cards[i] = new AxisCard(AxisNames[i],
                 gain => Edit(p => p.Gain[axis] = gain), deadzone => Edit(p => p.Deadzone[axis] = deadzone), invert => Edit(p => p.Invert[axis] = invert));
             AxisGrid.Children.Add(cards[i]);
+            var box = remaps[i] = new ComboBox { MinWidth = 150, Margin = new Thickness(8, 0, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(box, $"Output for {AxisNames[i]}");
+            box.SelectionChanged += (_, _) => {
+                if (box.SelectedItem is Choice choice && int.TryParse(choice.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out int destination))
+                    Edit(p => p.SetAxisDestination(axis, destination));
+            };
+            var cell = new DockPanel { Margin = new Thickness(5, 3, 5, 3) };
+            var label = new TextBlock { Text = AxisNames[i], VerticalAlignment = VerticalAlignment.Center, Width = 80 };
+            DockPanel.SetDock(label, Dock.Left);
+            cell.Children.Add(label); cell.Children.Add(box);
+            RemapGrid.Children.Add(cell);
         }
         model.PropertyChanged += OnModelChanged;
         RefreshProfile(); RefreshDevice();
@@ -49,8 +62,20 @@ public partial class MotionView : UserControl {
             DominantToggle.IsChecked = profile.Dominant;
             LedToggle.IsChecked = profile.Led;
             NavigationBox.SelectedItem = Navigation[profile.Orbit ? 0 : 1];
-            for (int i = 0; i < 6; i++) cards[i].Show(profile.Gain[i], profile.Deadzone[i], profile.Invert[i]);
+            for (int i = 0; i < 6; i++) {
+                cards[i].Show(profile.Gain[i], profile.Deadzone[i], profile.Invert[i]);
+                remaps[i].ItemsSource = AxisChoices(profile.AxisMap[i]);
+                remaps[i].SelectedItem = ((Choice[])remaps[i].ItemsSource).First(c => c.Id == Id(profile.AxisMap[i]));
+            }
         } finally { updating = false; }
+    }
+    static string Id(int destination) => destination.ToString(CultureInfo.InvariantCulture);
+    // Every destination the service accepts; a value without a name (from a
+    // newer version) still gets an item of its own.
+    static Choice[] AxisChoices(int selected) {
+        var choices = Profile.AxisDestinations.Select(d => new Choice(Id(d.Id), d.Title)).ToList();
+        if (!Profile.AxisDestinations.Any(d => d.Id == selected)) choices.Add(new Choice(Id(selected), $"Unknown ({selected})"));
+        return [.. choices];
     }
     void RefreshDevice() {
         if (model == null) return;
@@ -86,7 +111,7 @@ public partial class MotionView : UserControl {
     }
     void OnReset(object sender, RoutedEventArgs e) => Edit(p => {
         var d = new Profile();
-        p.Gain = d.Gain; p.Deadzone = d.Deadzone; p.Invert = d.Invert; p.Dominant = d.Dominant;
+        p.Gain = d.Gain; p.Deadzone = d.Deadzone; p.Invert = d.Invert; p.AxisMap = d.AxisMap; p.Dominant = d.Dominant;
         p.Translation = d.Translation; p.Rotation = d.Rotation; p.Orbit = d.Orbit; p.Led = d.Led; p.Buttons = d.Buttons;
     });
 

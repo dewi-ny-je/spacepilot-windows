@@ -49,6 +49,25 @@ public class ModelTests {
     }
 
     [Fact]
+    public void AxisMapsDecodeValidateAndSwap() {
+        static Profile? Decode(string map) => Json.TryDecode<Profile>("{\"axisMap\":" + map + "}");
+        Assert.Equal([0, 1, 2, 3, 4, 5], new Profile().AxisMap);
+        Assert.Equal([1, 2, 0, 3, 4, 5], Decode("[1,2,0,3,4,5]")!.AxisMap);
+        foreach (var invalid in new[] { "[0,0,1,2,3,4]", "[0,1,2,3,4,14]", "[0,1,2,3,4,-2]", "[0,1,2]", "[-1,-1,13,7,7,0]", "null" })
+            Assert.Null(Decode(invalid));
+        Assert.Equal([-1, -1, 13, 7, 8, 0], Decode("[-1,-1,13,7,8,0]")!.AxisMap);
+        // Choosing a destination another axis drives swaps; None swaps nothing.
+        var profile = new Profile();
+        profile.SetAxisDestination(4, 5); Assert.Equal([0, 1, 2, 3, 5, 4], profile.AxisMap);
+        profile.SetAxisDestination(0, Profile.NoDestination); profile.SetAxisDestination(1, Profile.NoDestination);
+        Assert.Equal([-1, -1, 2, 3, 5, 4], profile.AxisMap);
+        profile.SetAxisDestination(2, 7); Assert.Equal([-1, -1, 7, 3, 5, 4], profile.AxisMap);
+        var copy = profile.Clone(); Assert.Equal(profile, copy); copy.SetAxisDestination(3, 4); Assert.NotEqual(profile, copy);
+        Assert.Contains(Profile.AxisDestinations, d => d.Id == Profile.LastDestination);
+        Assert.Equal(15, Profile.AxisDestinations.Select(d => d.Id).Distinct().Count());
+    }
+
+    [Fact]
     public void CatalogNamesSparseSlotsCsvAndRecordingCancellation() {
         var explorer = DeviceCatalog.Layouts[0x046dc627];
         Assert.Equal("SpaceExplorer", explorer.Name); Assert.Equal(15, explorer.Buttons.Count);
@@ -57,9 +76,10 @@ public class ModelTests {
         Assert.Equal("SpaceNavigator for Notebooks", DeviceCatalog.Layouts[0x046dc628].Name);
         Assert.Equal(["Left", "Right"], DeviceCatalog.Layouts[0x256fc635].Buttons.Select(b => b.Name));
         Assert.Equal(["Left", "Right"], DeviceCatalog.Layouts[0x256fc652].Buttons.Select(b => b.Name));
+        Assert.Equal("SpaceMouse Wireless BT", DeviceCatalog.Layouts[0x256fc63a].Name);
         Assert.Equal(31, DeviceCatalog.Layouts[0x256fc633].Buttons.Count);
         Assert.Equal(21, DeviceCatalog.Layouts[0x046dc629].Buttons.Count);
-        Assert.Equal(15, DeviceCatalog.Layouts.Count); Assert.False(DeviceCatalog.Layouts.ContainsKey(0xffffffff));
+        Assert.Equal(16, DeviceCatalog.Layouts.Count); Assert.False(DeviceCatalog.Layouts.ContainsKey(0xffffffff));
         Assert.Null(DeviceCatalog.Identity(-1, 1));
         var pro = DeviceCatalog.Layouts[0x046dc62b];
         Assert.Equal(15, pro.Buttons.Count); Assert.Equal("1", pro.Buttons[0].Name); Assert.Equal(12, pro.Buttons[0].Id);

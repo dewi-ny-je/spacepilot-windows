@@ -15,6 +15,7 @@ extern "C" {
 #include <psapi.h>
 #include <aclapi.h>
 #include <atomic>
+#include <mutex>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -266,7 +267,12 @@ uint8_t arrowsHeld=0;        // bits: 0=Left 1=Right 2=Down 3=Up
 // Bumped by stop2D: wheel and zoom input still queued on the key worker from
 // before a focus, profile or device change is dropped, not sent to the new
 // foreground application.
+// The key worker holds output2DMutex from its generation check through the
+// send, and stop2D bumps the generation under it, so once stop2D returns no
+// earlier task can still inject.
 std::atomic<uint64_t> output2DGeneration{0};
+std::mutex output2DMutex;
+bool current2D(uint64_t generation){return generation==output2DGeneration.load();}
 // Key worker only.
 void sendWheel(int32_t vertical,int32_t horizontal,bool control){
     std::vector<INPUT> inputs;
@@ -306,7 +312,7 @@ void setArrows(uint8_t want){
 // Called on profile and focus changes, device removal, framework clients
 // taking over and mock mode, so nothing is left stuck.
 void stop2D(){
-    ++output2DGeneration;
+    {std::lock_guard lock(output2DMutex);++output2DGeneration;}
     setArrows(0);
     wheelX=wheelY=panX=panY=zoomWheel=keyZoomSteps={};keyZoomEngaged=false;
     last2DNs=0;output2DDevice=0;
@@ -320,7 +326,9 @@ void post2D(uint32_t device,const Outputs2D& v){
     // starts from a clean state instead of the old owner's remainders and keys.
     if(output2DDevice!=device){
         if(yields2D(output2DDevice,device,last2DNs,t,maxReportGapNs))return;
-        if(std::all_of(v.begin(),v.end(),[](float x){return x==0;}))return;
+        // An idle device still ends a paused owner's output, so nothing it
+        // held (arrows above all) stays injected.
+        if(std::all_of(v.begin(),v.end(),[](float x){return x==0;})){if(output2DDevice)stop2D();return;}
         if(output2DDevice)stop2D();
     }
     double seconds=output2DDevice==device&&last2DNs&&t>last2DNs&&t-last2DNs<=maxReportGapNs?double(t-last2DNs)*1e-9:nominalReportSeconds;
@@ -336,7 +344,8 @@ void post2D(uint32_t device,const Outputs2D& v){
     int32_t zoomDelta=zoom==0?(zoomWheel={},0):zoomWheel.take(zoom*zoomNotchesPerSecond*WHEEL_DELTA*seconds);
     uint64_t generation=output2DGeneration.load();
     if(vertical||horizontal||zoomDelta)keyWorker->post([vertical,horizontal,zoomDelta,generation]{
-        if(generation!=output2DGeneration.load())return;
+        std::lock_guard lock(output2DMutex);
+        if(!current2D(generation))return;
         if(vertical||horizontal)sendWheel(vertical,horizontal,false);
         if(zoomDelta)sendWheel(zoomDelta,0,true);
     });
@@ -351,7 +360,7 @@ void post2D(uint32_t device,const Outputs2D& v){
     else{
         if(!keyZoomEngaged){keyZoomEngaged=true;keyZoomSteps.value=1;}
         if(int32_t n=keyZoomSteps.take(std::abs(kz)*keyZoomStepsPerSecond*seconds);n>0)
-            keyWorker->post([n,in=kz>0,generation]{for(int32_t i=0;i<n&&generation==output2DGeneration.load();++i)pressZoomKey(in);});
+            keyWorker->post([n,in=kz>0,generation]{for(int32_t i=0;i<n;++i){std::lock_guard lock(output2DMutex);if(!current2D(generation))return;pressZoomKey(in);}});
     }
 }
 

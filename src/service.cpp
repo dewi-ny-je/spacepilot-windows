@@ -316,8 +316,13 @@ void post2D(uint32_t device,const Outputs2D& v){
     auto at=[&](int d){return v[size_t(d-D::first2D)];};
     uint64_t t=now();
     // One device drives 2D output at a time; another takes over only once the
-    // current one has paused.
-    if(output2DDevice&&output2DDevice!=device&&last2DNs&&t-last2DNs<=maxReportGapNs)return;
+    // current one has paused. An idle device does not take over; a moving one
+    // starts from a clean state instead of the old owner's remainders and keys.
+    if(output2DDevice!=device){
+        if(yields2D(output2DDevice,device,last2DNs,t,maxReportGapNs))return;
+        if(std::all_of(v.begin(),v.end(),[](float x){return x==0;}))return;
+        if(output2DDevice)stop2D();
+    }
     double seconds=output2DDevice==device&&last2DNs&&t>last2DNs&&t-last2DNs<=maxReportGapNs?double(t-last2DNs)*1e-9:nominalReportSeconds;
     output2DDevice=device;last2DNs=t;
     // Line scrolling in whole notches' worth of lines; smooth scrolling in

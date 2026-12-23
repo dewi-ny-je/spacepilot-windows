@@ -84,7 +84,7 @@ full Test event log.
 ```powershell
 cmake --preset x86-adapters
 cmake --build --preset x86-adapters
-iscc /DAppVersion=0.2.5 /DSourceRoot=$PWD installer\Axial.iss
+iscc /DAppVersion=0.2.6 /DSourceRoot=$PWD installer\Axial.iss
 ```
 
 The installer is written to `out/installer`. It installs the app and service to
